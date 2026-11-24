@@ -1,0 +1,5 @@
+data/processed/
+mlflow.db
+mlartifacts/
+__pycache__/
+*.egg-info/
