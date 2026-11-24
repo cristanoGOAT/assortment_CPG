@@ -32,6 +32,10 @@ class Config:
     oos_min_typical_units: float
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
 
+    def section(self, name: str) -> dict[str, Any]:
+        """Module-level settings (diagnostics, demand, optimise, ...)."""
+        return dict(self.raw.get(name, {}))
+
     def assumptions(self) -> dict[str, Any]:
         """Values that are judgement calls, not data. Logged with every run."""
         return {

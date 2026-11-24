@@ -32,3 +32,45 @@ stockout:
   # low week is unlikely to be Poisson noise.
   ratio: 0.2
   min_typical_units: 8
+
+diagnostics:            # module 02
+  tail_gm_share: 0.20   # SKUs in the bottom 20% of cumulative GM are "Pareto tail"
+  low_productivity_quantile: 0.25
+
+substitutes:            # module 03
+  candidate_groupings: [segment, pack_size, brand, segment_pack, random]
+
+elasticity:             # module 04
+  exclude_oos_suspect: true
+
+demand:                 # module 05
+  # PRIOR used only when a fit window has no within store-SKU facing variation
+  # (e.g. a back-test fold before the first reset). Industry norm: space
+  # elasticity ~0.2 => utility-scale gamma ~0.12 at lambda ~0.6. Flagged when used.
+  gamma_space_prior: 0.12
+  space_elasticity_prior: 0.20
+  n_bootstrap: 50
+  seed: 7
+  register_model_name: assortment-demand-nl
+
+incremental:            # module 06
+  essential_walk_rate: 0.5   # >= 50% of a SKU's volume leaves the category if delisted
+  f_max: 12
+
+optimise:               # module 07
+  f_min: 1
+  f_max: 12
+  min_per_nest: 1
+  must_carry: []
+  max_changes: 6        # trust region vs the cluster's current range
+  sales_floor: 0.97     # category units >= 97% of baseline
+  ils_restarts: 4
+  k_candidates: [1, 2, 3, 4, 5]
+  clustering_tolerance: 0.03   # accept the smallest k losing <= 3% margin vs store-level optima
+  n_stability_draws: 10
+  seed: 11
+
+backtest:               # module 08
+  folds: [17, 35]
+  fixed_rule_recapture: 0.70
+  n_bootstrap: 500
