@@ -38,7 +38,7 @@ diagnostics:            # module 02
   low_productivity_quantile: 0.25
 
 substitutes:            # module 03
-  candidate_groupings: [segment, pack_size, brand, segment_pack, random]
+  candidate_groupings: [category_segment, segment, category, pack_size, brand, random]
 
 elasticity:             # module 04
   exclude_oos_suspect: true

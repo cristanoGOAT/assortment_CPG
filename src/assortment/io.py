@@ -26,7 +26,7 @@ class TableSchema:
 SCHEMAS: dict[str, TableSchema] = {
     "product": TableSchema(
         "dim_product.csv",
-        {"sku_id": "string", "segment": "category", "brand": "category",
+        {"sku_id": "string", "category": "category", "segment": "category", "brand": "category",
          "pack_size": "category", "grams": "int64", "facing_width_in": "float64",
          "base_price": "float64", "unit_cost": "float64", "launch_week": "int64",
          "is_private_label": "int8"},

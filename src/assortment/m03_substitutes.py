@@ -53,6 +53,8 @@ def add_grouping(product: pd.DataFrame, name: str, seed: int = 0) -> pd.Series:
     p = product.set_index("sku_id")
     if name == "segment_pack":
         return p.segment.astype(str) + "|" + p.pack_size.astype(str)
+    if name == "category_segment":
+        return p.category.astype(str) + "|" + p.segment.astype(str)
     if name == "random":
         rng = np.random.default_rng(seed)
         return pd.Series(rng.integers(0, p.segment.nunique(), len(p)).astype(str), index=p.index)
@@ -102,8 +104,17 @@ def run(panel: pd.DataFrame, events: pd.DataFrame, product: pd.DataFrame, cfg: C
         rows.append({"grouping": name, **test_grouping(changes, events, add_grouping(product, name))})
     res = pd.DataFrame(rows).sort_values("t_diff_del", ascending=False).reset_index(drop=True)
     chosen = res.grouping.iloc[0]
-    # the nest structure handed to 05 must be a business-readable hierarchy;
-    # if a data-driven winner is not interpretable, keep the attribute tree and flag it
-    nest_map = add_grouping(product, chosen if chosen != "random" else "segment")
+    # For the demand model's nest structure: when categories are present, always
+    # use category_segment as the nest (the 3-level model needs within-category
+    # nests). The grouping test identifies the strongest boundary (category),
+    # but the model uses the full hierarchy.
+    has_cat = "category" in product.columns and product["category"].nunique() > 1
+    if has_cat:
+        nest_choice = "category_segment"
+    elif chosen not in ("random",):
+        nest_choice = chosen
+    else:
+        nest_choice = "segment"
+    nest_map = add_grouping(product, nest_choice)
     return {"tests": res, "chosen": chosen,
             "nest_map": nest_map.rename("nest").reset_index().rename(columns={"index": "sku_id"})}

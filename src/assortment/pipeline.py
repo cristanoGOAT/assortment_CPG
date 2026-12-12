@@ -132,7 +132,8 @@ def run_m04(cfg: Config, w: int | None = None, use_truth: bool = True, **_) -> d
                 for t in table[table.spec == spec].itertuples():
                     name = t.term.replace(":", "_").replace("::", "_").replace("'", "")
                     mlflow.log_metric(f"coef_{name}", t.coef)
-                    mlflow.log_metric(f"se_{name}", t.se)
+                    if np.isfinite(t.se):
+                        mlflow.log_metric(f"se_{name}", t.se)
                     if use_truth and np.isfinite(getattr(t, "bias", np.nan)):
                         mlflow.log_metric(f"bias_{name}", t.bias)
     return {"table": table.round(3).to_dict("records"), **r["diagnostics"]}
@@ -152,19 +153,23 @@ def run_m05(cfg: Config, w: int | None = None, use_truth: bool = True, register:
         th = r["theta"]
         mlflow.log_params({"gamma_identified": r["identification"]["gamma_space"],
                            "instruments": ",".join(r["identification"]["instruments"])})
-        mlflow.log_metrics({**{k: v for k, v in th.items()}, "lambda": 1 - th["sigma"],
-                            **{f"boot_sd_{k}": float(v) for k, v in r["draws"].drop(columns="draw").std().items()},
-                            **r["first_stage"],
-                            "delta_imputed_share": float(r["model"].delta.imputed.mean()),
-                            # consistency with 04 spec 5 (within-nest elasticity = beta / lambda)
-                            "implied_within_nest_price_elasticity": th["beta_price"] / (1 - th["sigma"])})
+        metrics = {**{k: v for k, v in th.items()}, "lambda": 1 - th["sigma"],
+                   **{f"boot_sd_{k}": float(v) for k, v in r["draws"].drop(columns="draw").std().items()},
+                   **r["first_stage"],
+                   "delta_imputed_share": float(r["model"].delta.imputed.mean()),
+                   "implied_within_nest_price_elasticity": th["beta_price"] / (1 - th["sigma"])}
+        if "sigma_cat" in th:
+            metrics["lambda_cat"] = 1 - th["sigma"] - th["sigma_cat"]
+        mlflow.log_metrics(metrics)
         res = {"theta": th, "first_stage": r["first_stage"]}
         if use_truth:
             from .validation import load_truth
             gt = load_truth(cfg)
             truth = {"beta_price": gt["b_price"], "gamma_space": gt["g_space"],
                      "beta_promo": gt["b_promo"], "sigma": 1 - gt["lambda_nest"]}
-            mlflow.log_metrics({f"bias_{k}": th[k] - truth[k] for k in truth})
+            if "lambda_cat" in gt and "sigma_cat" in th:
+                truth["sigma_cat"] = gt["lambda_nest"] - gt["lambda_cat"]
+            mlflow.log_metrics({f"bias_{k}": th[k] - truth[k] for k in truth if k in th})
             res["truth"] = truth
         mlflow.log_artifacts(str(model_dir), "demand_model")
         if register:
@@ -206,6 +211,10 @@ def run_m06(cfg: Config, w: int | None = None, use_truth: bool = True, **_) -> d
                "mean_within_nest_recapture": float(inc.within_nest_recapture.mean()),
                **{f"share_{c}": float((inc.sku_class == c).mean()) for c in
                   ["essential", "substitutable", "low_incremental"]}}
+        if "cross_nest_recapture" in inc.columns:
+            met["mean_cross_nest_recapture"] = float(inc.cross_nest_recapture.mean())
+        if "cross_category_recapture" in inc.columns:
+            met["mean_cross_category_recapture"] = float(inc.cross_category_recapture.mean())
         if chain is not None:
             sc = r["scorecard"].dropna(subset=["rank_raw_gm"])
             met["rank_corr_raw_vs_true_value"] = float(sc[["rank_raw_gm", "rank_true_value"]].corr("spearman").iloc[0, 1])

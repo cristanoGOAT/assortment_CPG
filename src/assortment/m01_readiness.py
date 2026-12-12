@@ -178,7 +178,7 @@ def build_panel(t: RawTables, cfg: Config, fit_until_week: int | None = None) ->
            .merge(t.store, on="store_id", how="left")
            .merge(t.store_week, on=["store_id", "week"], how="left"))
 
-    df["nest"] = df.segment
+    df["nest"] = df.category.astype(str) + "|" + df.segment.astype(str)
     df["market_size"] = df.footfall * cfg.category_penetration
     df["share"] = df.units / df.market_size
     df["unit_margin"] = df.price - df.unit_cost
@@ -251,7 +251,7 @@ def build_range_events(t: RawTables, panel: pd.DataFrame,
     first_listed = pog.groupby(["store_id", "sku_id"], as_index=False).week_from.min() \
                       .rename(columns={"week_from": "first_listed_week"})
     ev = ev.merge(first_listed, on=["store_id", "sku_id"]) \
-           .merge(t.product[["sku_id", "segment", "brand", "pack_size", "facing_width_in",
+           .merge(t.product[["sku_id", "category", "segment", "brand", "pack_size", "facing_width_in",
                              "launch_week"]], on="sku_id")
 
     removed = (ev.facings_pre > 0) & (ev.facings_post == 0)
@@ -263,12 +263,14 @@ def build_range_events(t: RawTables, panel: pd.DataFrame,
         ["delist", "launch", "relist", "list", "facing_change"], default="unchanged")
 
     # nest sizes before / after: the within-nest share instrument in module 05
-    nest_n = (pog.merge(t.product[["sku_id", "segment"]], on="sku_id")
-                 .groupby(["store_id", "week_from", "segment"], observed=True).size()
-                 .rename("n").reset_index())
+    pog_nest = pog.merge(t.product[["sku_id", "category", "segment"]], on="sku_id")
+    pog_nest["nest"] = pog_nest.category.astype(str) + "|" + pog_nest.segment.astype(str)
+    nest_n = (pog_nest.groupby(["store_id", "week_from", "nest"], observed=True).size()
+                      .rename("n").reset_index())
+    ev["nest"] = ev.category.astype(str) + "|" + ev.segment.astype(str)
     for side, col in [("pre_period_start", "n_in_nest_pre"), ("reset_week", "n_in_nest_post")]:
         ev = ev.merge(nest_n.rename(columns={"week_from": side, "n": col}),
-                      on=["store_id", side, "segment"], how="left")
+                      on=["store_id", side, "nest"], how="left")
     ev[["n_in_nest_pre", "n_in_nest_post"]] = ev[["n_in_nest_pre", "n_in_nest_post"]] \
         .fillna(0).astype(int)
 

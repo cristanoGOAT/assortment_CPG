@@ -8,10 +8,13 @@ Hard constraints: shelf capacity (smallest store in cluster), facing bounds,
 listing changes vs the cluster's current range (trust region), and category
 units >= sales_floor x current units.
 
-Search (two levels):
-  inner  greedy_facings: fill the shelf by marginal margin per inch (analytic gradient)
-  outer  iterated local search over listings: drop / add / swap-within-nest,
-         first improvement, random restarts with 2-move perturbations
+Search: MIQP (Mixed-Integer Quadratic Programming) solved by SCIP.
+  - Quadratic approximation of nested logit profit around reference point
+  - Binary listing variables z_j, integer facing variables f_j
+  - Linked: f_min * z_j <= f_j <= f_max * z_j
+  - Sequential refinement: re-linearise and re-solve until convergence
+
+Fallback: iterated local search (ILS) if SCIP is unavailable or infeasible.
 
 Clustering: k-means on store taste profiles (delta deviations) + capacity.
 k is chosen by the COST OF CLUSTERING: margin lost vs store-level optima.
@@ -83,13 +86,15 @@ class RangeOptimiser:
         self.floor_units = o["sales_floor"] * baseline_units
         self.max_size = max_size
         self.nest_ids = model.onehot.argmax(1)
+        self.active_nests = np.unique(self.nest_ids[baseline_listed.astype(bool)])
         self.cache: dict[bytes, Solution | None] = {}
         self.n_evals = 0
 
     def feasible(self, L: np.ndarray) -> bool:
         if (self.must & ~L).any():
             return False
-        if (np.bincount(self.nest_ids[L], minlength=self.m.onehot.shape[1]) < self.min_per_nest).any():
+        counts = np.bincount(self.nest_ids[L], minlength=self.m.onehot.shape[1])
+        if (counts[self.active_nests] < self.min_per_nest).any():
             return False
         if (L != self.base).sum() > self.max_changes:
             return False
@@ -159,6 +164,246 @@ class RangeOptimiser:
 
 
 # --------------------------------------------------------------------------
+# MIQP optimiser (SCIP via pyscipopt)
+# --------------------------------------------------------------------------
+def _profit_and_grad(model, ctx, listed, facings):
+    """Evaluate profit and its gradient w.r.t. log-facings at the current point."""
+    from .nested_logit import evaluate, profit_gradient
+    S, J = len(ctx.store_ids), len(model.skus)
+    L = np.broadcast_to(listed, (S, J))
+    f = np.broadcast_to(facings, (S, J)).astype(float)
+    promo = np.zeros((S, J))
+    P, Pc, Pn = model.probs(ctx.store_ids, ctx.price, np.where(L, f, 1.0), promo, L)
+    units = ctx.M[:, None] * P
+    gm = units * ctx.margin
+    profit = gm.sum()
+    cat_units = units.sum()
+    g = profit_gradient(P, Pc, ctx.margin, ctx.M, model.onehot, model.lam)
+    dpi_dlnf = g * model.gamma_space
+    grad_f = dpi_dlnf.sum(axis=0)
+    return profit, cat_units, grad_f, gm.sum(axis=1)
+
+
+def _hessian_fd(model, ctx, listed, facings, grad0, eps=0.05):
+    """Diagonal Hessian of profit w.r.t. log-facings by finite differences."""
+    J = len(model.skus)
+    H_diag = np.zeros(J)
+    for j in range(J):
+        if not listed[j]:
+            continue
+        f_up = facings.copy()
+        f_up[j] = facings[j] * np.exp(eps)
+        _, _, g_up, _ = _profit_and_grad(model, ctx, listed, f_up)
+        H_diag[j] = (g_up[j] - grad0[j]) / eps
+    return H_diag
+
+
+class MIQPOptimiser:
+    """MIQP range optimiser using SCIP.
+
+    Approximates nested logit profit with a quadratic in log-facings around a
+    reference point, then solves a joint listing + facings MIQP. Iterates
+    (re-linearise around the MIQP solution) until convergence.
+    """
+
+    def __init__(self, model: NestedLogitModel, ctx: StoreContext, baseline_listed: np.ndarray,
+                 baseline_units: float, cfg: Config, max_size: int | None = None,
+                 enforce_trust_region: bool = True):
+        o = cfg.section("optimise")
+        self.m, self.ctx = model, ctx
+        self.base = baseline_listed.astype(bool)
+        self.J = len(model.skus)
+        self.f_min, self.f_max = o["f_min"], o["f_max"]
+        self.min_per_nest = o["min_per_nest"]
+        self.must = np.isin(model.skus, o.get("must_carry", []))
+        self.max_changes = o["max_changes"] if enforce_trust_region else 10 ** 6
+        self.floor_units = o["sales_floor"] * baseline_units
+        self.max_size = max_size
+        self.nest_ids = model.onehot.argmax(1)
+        self.active_nests = np.unique(self.nest_ids[baseline_listed.astype(bool)])
+        self.cap = ctx.capacity.min()
+        self.width = ctx.width
+        self.n_evals = 0
+        self.cache: dict[bytes, Solution | None] = {}
+
+    def score(self, L: np.ndarray) -> Solution | None:
+        """Evaluate a listing (greedy facings) — compatible with drop_path_frontier."""
+        key = np.packbits(L).tobytes()
+        if key in self.cache:
+            return self.cache[key]
+        f = greedy_facings(self.m, self.ctx, L, self.f_min, self.f_max)
+        if f is None:
+            self.cache[key] = None
+            return None
+        r = evaluate(self.m, self.ctx, L, f)
+        self.n_evals += 1
+        if r["cat_units"] < self.floor_units:
+            self.cache[key] = None
+            return None
+        sol = Solution(L.copy(), f, r["profit"], r["cat_units"], r["profit_by_store"])
+        self.cache[key] = sol
+        return sol
+
+    def _build_qp(self, ref_listed, ref_facings):
+        """Build quadratic approximation around reference point."""
+        profit0, units0, grad, _ = _profit_and_grad(
+            self.m, self.ctx, ref_listed, ref_facings)
+        H_diag = _hessian_fd(self.m, self.ctx, ref_listed, ref_facings, grad)
+        ln_f0 = np.log(np.maximum(ref_facings, 1.0))
+        return profit0, units0, grad, H_diag, ln_f0
+
+    def _units_grad(self, ref_listed, ref_facings):
+        """Gradient of category units w.r.t. log-facings (for sales floor)."""
+        from .nested_logit import profit_gradient
+        S, J = len(self.ctx.store_ids), self.J
+        L = np.broadcast_to(ref_listed, (S, J))
+        f = np.broadcast_to(ref_facings, (S, J)).astype(float)
+        promo = np.zeros((S, J))
+        P, Pc, _ = self.m.probs(self.ctx.store_ids, self.ctx.price,
+                                 np.where(L, f, 1.0), promo, L)
+        ones_margin = np.ones_like(self.ctx.margin)
+        g = profit_gradient(P, Pc, ones_margin, self.ctx.M, self.m.onehot, self.m.lam)
+        return (g * self.m.gamma_space).sum(axis=0)
+
+    def solve(self, start: np.ndarray, max_iter: int = 5, time_limit: float = 120.0) -> Solution:
+        from pyscipopt import Model as SCIPModel
+
+        ref_L = start.astype(bool).copy()
+        ref_f = greedy_facings(self.m, self.ctx, ref_L, self.f_min, self.f_max)
+        if ref_f is None:
+            raise ValueError("start listing infeasible (does not fit shelf)")
+
+        best_sol = None
+        for iteration in range(max_iter):
+            profit0, units0, grad, H_diag, ln_f0 = self._build_qp(ref_L, ref_f)
+            u_grad = self._units_grad(ref_L, ref_f)
+            self.n_evals += 2 + self.J
+
+            scip = SCIPModel()
+            scip.setParam("limits/time", time_limit)
+            scip.setParam("display/verblevel", 0)
+
+            z = {}  # binary listing
+            f = {}  # integer facings
+            lf = {}  # continuous log-facings
+            for j in range(self.J):
+                z[j] = scip.addVar(f"z_{j}", vtype="B")
+                f[j] = scip.addVar(f"f_{j}", vtype="I", lb=0, ub=self.f_max)
+                lf[j] = scip.addVar(f"lf_{j}", vtype="C",
+                                     lb=0.0, ub=np.log(self.f_max + 1))
+
+            # linking: f_min * z <= f <= f_max * z
+            for j in range(self.J):
+                scip.addCons(f[j] >= self.f_min * z[j])
+                scip.addCons(f[j] <= self.f_max * z[j])
+
+            # log-facing approximation: lf_j ~ ln(f_j)
+            # piecewise linear: for each integer k in [f_min..f_max], ln(k)
+            # We approximate with: lf_j <= ln(f_max) * z_j, lf_j >= 0
+            # and a secant linking lf to f over [f_min, f_max]
+            for j in range(self.J):
+                scip.addCons(lf[j] <= np.log(self.f_max) * z[j])
+                # secant: lf >= ln(f_min) + (ln(f_max)-ln(f_min))/(f_max-f_min) * (f-f_min)
+                if self.f_max > self.f_min:
+                    slope = (np.log(self.f_max) - np.log(self.f_min)) / (self.f_max - self.f_min)
+                    scip.addCons(lf[j] >= np.log(self.f_min) * z[j]
+                                 + slope * (f[j] - self.f_min * z[j]))
+                    # tangent at midpoint for tighter bound
+                    f_mid = (self.f_min + self.f_max) / 2
+                    scip.addCons(lf[j] <= np.log(f_mid) * z[j] + (1.0 / f_mid) * (f[j] - f_mid * z[j]))
+
+            # shelf capacity
+            scip.addCons(sum(self.width[j] * f[j] for j in range(self.J)) <= self.cap)
+
+            # must-carry
+            for j in range(self.J):
+                if self.must[j]:
+                    scip.addCons(z[j] >= 1)
+
+            # min per nest
+            for n in self.active_nests:
+                members = [j for j in range(self.J) if self.nest_ids[j] == n]
+                scip.addCons(sum(z[j] for j in members) >= self.min_per_nest)
+
+            # trust region
+            adds = [z[j] for j in range(self.J) if not self.base[j]]
+            drops = [1 - z[j] for j in range(self.J) if self.base[j]]
+            if adds or drops:
+                scip.addCons(sum(adds) + sum(drops) <= self.max_changes)
+
+            # max range size
+            if self.max_size is not None:
+                scip.addCons(sum(z[j] for j in range(self.J)) <= self.max_size)
+
+            # sales floor (linearised around reference)
+            scip.addCons(
+                units0 + sum(u_grad[j] * (lf[j] - ln_f0[j] * z[j]) for j in range(self.J)
+                             if ref_L[j])
+                >= self.floor_units)
+
+            # objective: maximise quadratic approximation of profit
+            # pi ~ pi0 + g'(lf - lf0) + 0.5*(lf-lf0)' diag(H) (lf-lf0)
+            # SCIP minimises, so negate
+            obj = scip.addVar("obj", vtype="C", lb=-1e15, ub=1e15)
+            linear_terms = []
+            quad_terms = []
+            for j in range(self.J):
+                if not ref_L[j] and abs(grad[j]) < 1e-12:
+                    continue
+                dlf = lf[j] - ln_f0[j] * z[j]
+                linear_terms.append(-grad[j] * dlf)
+                if H_diag[j] < -1e-12:
+                    # concave direction: 0.5 * H * dlf^2, H<0 so -0.5*|H|*dlf^2
+                    # approximate with auxiliary variable for SCIP
+                    aux = scip.addVar(f"sq_{j}", vtype="C", lb=0, ub=np.log(self.f_max)**2)
+                    scip.addCons(aux >= dlf * dlf)
+                    quad_terms.append(0.5 * abs(H_diag[j]) * aux)
+
+            scip.addCons(obj == sum(linear_terms) + sum(quad_terms))
+            scip.setObjective(obj, "minimize")
+
+            scip.optimize()
+
+            if scip.getStatus() not in ("optimal", "bestsollimit", "timelimit"):
+                break
+
+            sol = scip.getBestSol()
+            if sol is None:
+                break
+
+            new_L = np.array([scip.getVal(z[j]) > 0.5 for j in range(self.J)])
+            new_f_raw = np.array([max(0, round(scip.getVal(f[j]))) for j in range(self.J)])
+            new_f = np.where(new_L, np.clip(new_f_raw, self.f_min, self.f_max), 0).astype(float)
+
+            # polish facings with greedy fill (the QP log-facing approx is loose)
+            polished_f = greedy_facings(self.m, self.ctx, new_L, self.f_min, self.f_max)
+            if polished_f is None:
+                new_f_use = new_f
+            else:
+                new_f_use = polished_f
+
+            r = evaluate(self.m, self.ctx, new_L, new_f_use)
+            self.n_evals += 1
+            candidate = Solution(new_L.copy(), new_f_use, r["profit"], r["cat_units"],
+                                 r["profit_by_store"])
+
+            if r["cat_units"] >= self.floor_units:
+                if best_sol is None or candidate.profit > best_sol.profit:
+                    best_sol = candidate
+
+            # convergence check: listing didn't change
+            if np.array_equal(new_L, ref_L):
+                break
+
+            ref_L, ref_f = new_L, new_f_use
+            scip.freeProb()
+
+        if best_sol is None:
+            raise ValueError("MIQP did not find a feasible solution")
+        return best_sol
+
+
+# --------------------------------------------------------------------------
 # Orchestration helpers
 # --------------------------------------------------------------------------
 def cluster_baseline(listed_cur: np.ndarray, members: np.ndarray) -> np.ndarray:
@@ -172,21 +417,38 @@ def optimise_cluster(model, ctx, members, listed_cur, fac_cur, cfg, restarts, se
     c = ctx.subset(stores)
     cur = evaluate(model, c, listed_cur[members], fac_cur[members])
     base_L = cluster_baseline(listed_cur, members)
-    opt = RangeOptimiser(model, c, base_L, cur["cat_units"], cfg, max_size=max_size,
-                         enforce_trust_region=enforce_trust_region)
-    # if the cluster's majority range breaks the floor (common planogram on the
-    # smallest shelf), relax the floor to what that range achieves
-    if opt.score(base_L) is None:
-        f = greedy_facings(model, c, base_L, opt.f_min, opt.f_max)
-        if f is None:
-            raise ValueError(f"baseline range does not fit the smallest shelf in {stores}")
-        opt.floor_units = min(opt.floor_units, evaluate(model, c, base_L, f)["cat_units"])
+
+    # check baseline feasibility for floor relaxation
+    base_f = greedy_facings(model, c, base_L, cfg.section("optimise")["f_min"],
+                            cfg.section("optimise")["f_max"])
+    if base_f is None:
+        raise ValueError(f"baseline range does not fit the smallest shelf in {stores}")
+    base_eval = evaluate(model, c, base_L, base_f)
+    base_common_profit = base_eval["profit"]
+    effective_floor = min(cfg.section("optimise")["sales_floor"] * cur["cat_units"],
+                          base_eval["cat_units"])
+
+    # primary: MIQP via SCIP
+    import logging
+    log = logging.getLogger("assortment")
+    try:
+        miqp = MIQPOptimiser(model, c, base_L, cur["cat_units"], cfg,
+                              max_size=max_size, enforce_trust_region=enforce_trust_region)
+        miqp.floor_units = effective_floor
+        best = miqp.solve(base_L)
+        log.debug("MIQP solved cluster %s: profit=%.1f, evals=%d", stores[0], best.profit, miqp.n_evals)
+        opt = miqp
+    except Exception as e:
+        log.warning("MIQP failed for cluster %s, falling back to ILS: %s", stores[0], e)
+        opt = RangeOptimiser(model, c, base_L, cur["cat_units"], cfg,
+                              max_size=max_size, enforce_trust_region=enforce_trust_region)
+        opt.floor_units = effective_floor
         opt.cache.clear()
-    best = opt.solve(base_L, restarts, seed)
-    base_common = opt.score(base_L)
+        best = opt.solve(base_L, restarts, seed)
+
     return {"stores": stores, "solution": best, "current_profit": cur["profit"],
             "current_units": cur["cat_units"], "current_by_store": cur["profit_by_store"],
-            "baseline_listed": base_L, "baseline_common_profit": base_common.profit,
+            "baseline_listed": base_L, "baseline_common_profit": base_common_profit,
             "optimiser": opt}
 
 

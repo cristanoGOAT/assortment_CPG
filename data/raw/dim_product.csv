@@ -1,39 +1,61 @@
-sku_id,segment,brand,pack_size,grams,facing_width_in,base_price,unit_cost,launch_week,is_private_label
-SKU001,Classic Potato,CrunchCo,Small 50g,50,2.5,0.45,0.29,1,0
-SKU002,Classic Potato,CrunchCo,Regular 150g,150,4.0,1.15,0.72,1,0
-SKU003,Classic Potato,CrunchCo,Family 300g,300,6.0,2.16,1.53,1,0
-SKU004,Classic Potato,Sunbite,Small 50g,50,2.5,0.41,0.26,1,0
-SKU005,Classic Potato,Sunbite,Regular 150g,150,4.0,1.14,0.77,1,0
-SKU006,Classic Potato,Golden,Small 50g,50,2.5,0.37,0.24,1,0
-SKU007,Classic Potato,Golden,Regular 150g,150,4.0,1.05,0.72,1,0
-SKU008,Classic Potato,Golden,Family 300g,300,6.0,1.86,1.19,1,0
-SKU009,Classic Potato,Private Label,Regular 150g,150,4.0,0.8,0.62,1,1
-SKU010,Flavoured Potato,CrunchCo,Small 50g,50,2.5,0.48,0.3,1,0
-SKU011,Flavoured Potato,CrunchCo,Regular 150g,150,4.0,1.24,0.83,1,0
-SKU012,Flavoured Potato,CrunchCo,Family 300g,300,6.0,2.12,1.43,1,0
-SKU013,Flavoured Potato,Sunbite,Regular 150g,150,4.0,1.15,0.73,1,0
-SKU014,Flavoured Potato,Sunbite,Family 300g,300,6.0,1.99,1.27,1,0
-SKU015,Flavoured Potato,Golden,Small 50g,50,2.5,0.4,0.28,1,0
-SKU016,Flavoured Potato,Golden,Regular 150g,150,4.0,1.03,0.72,1,0
-SKU017,Flavoured Potato,Private Label,Small 50g,50,2.5,0.34,0.27,1,1
-SKU018,Flavoured Potato,Private Label,Regular 150g,150,4.0,0.91,0.71,1,1
-SKU019,Flavoured Potato,Private Label,Family 300g,300,6.0,1.55,1.21,1,1
-SKU020,Tortilla,CrunchCo,Small 50g,50,2.5,0.48,0.31,1,0
-SKU021,Tortilla,CrunchCo,Regular 150g,150,4.0,1.33,0.86,1,0
-SKU022,Tortilla,CrunchCo,Family 300g,300,6.0,2.32,1.54,1,0
-SKU023,Tortilla,Sunbite,Family 300g,300,6.0,2.06,1.4,1,0
-SKU024,Tortilla,Golden,Small 50g,50,2.5,0.41,0.29,1,0
-SKU025,Tortilla,Private Label,Small 50g,50,2.5,0.35,0.27,1,1
-SKU026,Tortilla,Private Label,Regular 150g,150,4.0,0.94,0.73,1,1
-SKU027,Tortilla,Private Label,Family 300g,300,6.0,1.67,1.3,1,1
-SKU028,Better-For-You,CrunchCo,Small 50g,50,2.5,0.54,0.38,1,0
-SKU029,Better-For-You,CrunchCo,Regular 150g,150,4.0,1.49,1.05,1,0
-SKU030,Better-For-You,CrunchCo,Family 300g,300,6.0,2.53,1.65,1,0
-SKU031,Better-For-You,Sunbite,Small 50g,50,2.5,0.51,0.35,1,0
-SKU032,Better-For-You,Sunbite,Regular 150g,150,4.0,1.36,0.97,1,0
-SKU033,Better-For-You,Golden,Small 50g,50,2.5,0.5,0.33,1,0
-SKU034,Better-For-You,Golden,Family 300g,300,6.0,2.29,1.48,1,0
-SKU035,Better-For-You,Private Label,Small 50g,50,2.5,0.38,0.3,1,1
-SKU036,Better-For-You,Private Label,Family 300g,300,6.0,1.83,1.43,1,1
-SKU037,Better-For-You,Sunbite,Small 50g,50,2.5,0.51,0.35,18,0
-SKU038,Better-For-You,Private Label,Small 50g,50,2.5,0.38,0.3,18,1
+sku_id,category,segment,brand,pack_size,grams,facing_width_in,base_price,unit_cost,launch_week,is_private_label
+SKU001,Salty_Snacks,Classic Potato,CrunchCo,Small 50g,50,2.5,0.45,0.29,1,0
+SKU002,Salty_Snacks,Classic Potato,CrunchCo,Regular 150g,150,4.0,1.15,0.72,1,0
+SKU003,Salty_Snacks,Classic Potato,CrunchCo,Family 300g,300,6.0,2.16,1.53,1,0
+SKU004,Salty_Snacks,Classic Potato,Sunbite,Small 50g,50,2.5,0.41,0.26,1,0
+SKU005,Salty_Snacks,Classic Potato,Sunbite,Regular 150g,150,4.0,1.14,0.77,1,0
+SKU006,Salty_Snacks,Classic Potato,Golden,Small 50g,50,2.5,0.37,0.24,1,0
+SKU007,Salty_Snacks,Classic Potato,Golden,Regular 150g,150,4.0,1.05,0.72,1,0
+SKU008,Salty_Snacks,Classic Potato,Golden,Family 300g,300,6.0,1.86,1.19,1,0
+SKU009,Salty_Snacks,Classic Potato,Private Label,Regular 150g,150,4.0,0.8,0.62,1,1
+SKU010,Salty_Snacks,Flavoured Potato,CrunchCo,Small 50g,50,2.5,0.48,0.3,1,0
+SKU011,Salty_Snacks,Flavoured Potato,CrunchCo,Regular 150g,150,4.0,1.24,0.83,1,0
+SKU012,Salty_Snacks,Flavoured Potato,CrunchCo,Family 300g,300,6.0,2.12,1.43,1,0
+SKU013,Salty_Snacks,Flavoured Potato,Sunbite,Regular 150g,150,4.0,1.15,0.73,1,0
+SKU014,Salty_Snacks,Flavoured Potato,Sunbite,Family 300g,300,6.0,1.99,1.27,1,0
+SKU015,Salty_Snacks,Flavoured Potato,Golden,Small 50g,50,2.5,0.4,0.28,1,0
+SKU016,Salty_Snacks,Flavoured Potato,Golden,Regular 150g,150,4.0,1.03,0.72,1,0
+SKU017,Salty_Snacks,Flavoured Potato,Private Label,Small 50g,50,2.5,0.34,0.27,1,1
+SKU018,Salty_Snacks,Flavoured Potato,Private Label,Regular 150g,150,4.0,0.91,0.71,1,1
+SKU019,Salty_Snacks,Flavoured Potato,Private Label,Family 300g,300,6.0,1.55,1.21,1,1
+SKU020,Salty_Snacks,Tortilla,CrunchCo,Small 50g,50,2.5,0.48,0.31,1,0
+SKU021,Salty_Snacks,Tortilla,CrunchCo,Regular 150g,150,4.0,1.33,0.86,1,0
+SKU022,Salty_Snacks,Tortilla,CrunchCo,Family 300g,300,6.0,2.32,1.54,1,0
+SKU023,Salty_Snacks,Tortilla,Sunbite,Family 300g,300,6.0,2.06,1.4,1,0
+SKU024,Salty_Snacks,Tortilla,Golden,Small 50g,50,2.5,0.41,0.29,1,0
+SKU025,Salty_Snacks,Tortilla,Private Label,Small 50g,50,2.5,0.35,0.27,1,1
+SKU026,Salty_Snacks,Tortilla,Private Label,Regular 150g,150,4.0,0.94,0.73,1,1
+SKU027,Salty_Snacks,Tortilla,Private Label,Family 300g,300,6.0,1.67,1.3,1,1
+SKU028,Salty_Snacks,Better-For-You,CrunchCo,Small 50g,50,2.5,0.54,0.38,1,0
+SKU029,Salty_Snacks,Better-For-You,CrunchCo,Regular 150g,150,4.0,1.49,1.05,1,0
+SKU030,Salty_Snacks,Better-For-You,CrunchCo,Family 300g,300,6.0,2.53,1.65,1,0
+SKU031,Salty_Snacks,Better-For-You,Sunbite,Small 50g,50,2.5,0.51,0.35,1,0
+SKU032,Salty_Snacks,Better-For-You,Sunbite,Regular 150g,150,4.0,1.36,0.97,1,0
+SKU033,Salty_Snacks,Better-For-You,Golden,Small 50g,50,2.5,0.5,0.33,1,0
+SKU034,Salty_Snacks,Better-For-You,Golden,Family 300g,300,6.0,2.29,1.48,1,0
+SKU035,Salty_Snacks,Better-For-You,Private Label,Small 50g,50,2.5,0.38,0.3,1,1
+SKU036,Salty_Snacks,Better-For-You,Private Label,Family 300g,300,6.0,1.83,1.43,1,1
+SKU037,Salty_Snacks,Better-For-You,Sunbite,Small 50g,50,2.5,0.51,0.35,18,0
+SKU038,Salty_Snacks,Better-For-You,Private Label,Small 50g,50,2.5,0.38,0.3,18,1
+SKU101,Sweet_Snacks,Chocolate Bar,ChocoLux,Single 40g,40,2.5,0.89,0.52,1,0
+SKU102,Sweet_Snacks,Chocolate Bar,ChocoLux,King 80g,80,4.0,1.69,0.98,1,0
+SKU103,Sweet_Snacks,Chocolate Bar,SweetBee,Single 40g,40,2.5,0.79,0.48,1,0
+SKU104,Sweet_Snacks,Chocolate Bar,SweetBee,King 80g,80,4.0,1.49,0.89,1,0
+SKU105,Sweet_Snacks,Chocolate Bar,Private Label,Single 40g,40,2.5,0.59,0.42,1,1
+SKU106,Sweet_Snacks,Candy,TreatCo,Bag 100g,100,3.5,1.29,0.78,1,0
+SKU107,Sweet_Snacks,Candy,TreatCo,Bag 200g,200,5.0,2.19,1.35,1,0
+SKU108,Sweet_Snacks,Candy,SweetBee,Bag 100g,100,3.5,1.19,0.72,1,0
+SKU109,Sweet_Snacks,Candy,Private Label,Bag 150g,150,4.0,0.99,0.68,1,1
+SKU110,Sweet_Snacks,Cookies,ChocoLux,Pack 150g,150,4.0,1.89,1.15,1,0
+SKU111,Sweet_Snacks,Cookies,TreatCo,Pack 150g,150,4.0,1.69,1.02,1,0
+SKU112,Sweet_Snacks,Cookies,SweetBee,Pack 200g,200,5.0,2.29,1.38,1,0
+SKU113,Sweet_Snacks,Cookies,Private Label,Pack 150g,150,4.0,1.29,0.92,1,1
+SKU114,Sweet_Snacks,Cookies,TreatCo,Mini 75g,75,2.5,0.99,0.61,18,0
+SKU201,Beverages,Carbonated,FizzUp,Can 330ml,330,2.5,0.69,0.35,1,0
+SKU202,Beverages,Carbonated,FizzUp,Bottle 500ml,500,3.0,1.19,0.58,1,0
+SKU203,Beverages,Carbonated,SparkCo,Can 330ml,330,2.5,0.65,0.33,1,0
+SKU204,Beverages,Carbonated,Private Label,Can 330ml,330,2.5,0.49,0.28,1,1
+SKU205,Beverages,Juice,FreshSip,Carton 250ml,250,3.0,1.39,0.82,1,0
+SKU206,Beverages,Juice,FreshSip,Bottle 500ml,500,3.5,2.19,1.28,1,0
+SKU207,Beverages,Juice,SparkCo,Carton 250ml,250,3.0,1.29,0.78,1,0
+SKU208,Beverages,Juice,Private Label,Carton 250ml,250,3.0,0.99,0.65,1,1

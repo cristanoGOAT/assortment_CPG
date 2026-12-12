@@ -70,7 +70,7 @@ def evaluate_fold(raw: RawTables, panel_full: pd.DataFrame, cfg: Config, w: int,
     post_end = int(raw.planogram[raw.planogram.week_from == r].week_to.max())
 
     # --- fitted on the fit window only ---------------------------------------
-    el = m04.run(panel_fit, cfg, ["4_twfe_ppml"])["table"].set_index("term").coef
+    el = m04.run(panel_fit, cfg, ["3_hme_nest_slope"])["table"].set_index("term").coef
     if "ln_facings" not in el:  # not identified in this window: documented prior, flagged
         el["ln_facings"] = cfg.section("demand")["space_elasticity_prior"]
     dm = m05.run(panel_fit, raw.product, raw.store, cfg, n_bootstrap=0)
@@ -82,14 +82,21 @@ def evaluate_fold(raw: RawTables, panel_full: pd.DataFrame, cfg: Config, w: int,
     pre = _period_stats(panel_full, (pre_start, w))
     post = _period_stats(panel_full, (r, post_end))
     st = pre.merge(post, on=["store_id", "sku_id"], suffixes=("_pre", "_post"))
-    st["nest"] = st.sku_id.map(raw.product.set_index("sku_id").segment.astype(str))
+    prod_idx = raw.product.set_index("sku_id")
+    if "category" in raw.product.columns and raw.product["category"].nunique() > 1:
+        st["nest"] = st.sku_id.map(prod_idx.category.astype(str) + "|" + prod_idx.segment.astype(str))
+    else:
+        st["nest"] = st.sku_id.map(prod_idx.segment.astype(str))
     st["adj"] = (st.footfall_post / st.footfall_pre) * np.exp(
         el["ln_facings"] * (st.ln_facings_post - st.ln_facings_pre)
         + el["ln_price"] * (st.ln_price_post - st.ln_price_pre)
         + el["promo_flag"] * (st.promo_post - st.promo_pre))
     st["growth_adj"] = (st.units_post / st.units_pre) / st.adj
 
-    ev = ev.assign(nest=ev.segment.astype(str))
+    if "category" in ev.columns and ev["category"].nunique() > 1:
+        ev = ev.assign(nest=ev.category.astype(str) + "|" + ev.segment.astype(str))
+    else:
+        ev = ev.assign(nest=ev.segment.astype(str))
     dl = ev[ev.event_type == "delist"].groupby(["store_id", "nest"])
     added = ev[ev.event_type.isin(["list", "launch", "relist"])].groupby(["store_id", "nest"]).size()
     touched = set(dl.groups) | set(added.index)
