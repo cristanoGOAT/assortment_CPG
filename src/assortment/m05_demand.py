@@ -76,39 +76,93 @@ def _theta(fit) -> dict:
 
 
 def deltas(d: pd.DataFrame, th: dict) -> pd.DataFrame:
-    """Closed-form store-SKU fixed effects given theta (mean residual)."""
+    """Closed-form store-SKU fixed effects given theta (mean residual).
+
+    Also estimates sigma2, the pooled within-cell weekly residual variance
+    (ANOVA-style: sum of within-cell SS / sum of within-cell df), stashed in
+    .attrs for impute_full_grid's ridge-shrinkage calculation.
+    """
     r = (d.y - th["beta_price"] * d.ln_price - th["gamma_space"] * d.ln_facings
          - th["beta_promo"] * d.promo_flag - th["sigma"] * d.ln_s_within)
-    return (d.assign(r=r).groupby(["store_id", "sku_id"], as_index=False)
-             .agg(delta=("r", "mean"), n_weeks=("r", "size")))
+    g = (d.assign(r=r).groupby(["store_id", "sku_id"], as_index=False)
+          .agg(delta=("r", "mean"), n_weeks=("r", "size"), var=("r", "var")))
+    dof = (g.n_weeks - 1).clip(lower=0)
+    sigma2 = float((dof * g["var"].fillna(0.0)).sum() / dof.sum()) if dof.sum() > 0 else 0.0
+    out = g.drop(columns="var")
+    out.attrs["sigma2"] = sigma2
+    return out
 
 
 def impute_full_grid(delta: pd.DataFrame, stores: list[str], skus: list[str],
-                     n_iter: int = 50) -> pd.DataFrame:
-    """Additive SKU + store model on observed deltas; fill unobserved pairs."""
+                     n_iter: int = 50, delta_lambda: float | None = None) -> tuple[pd.DataFrame, dict]:
+    """Ridge-shrunk store-SKU fixed effects on the full store x SKU grid.
+
+    Observed cells are shrunk toward an n_weeks-weighted additive SKU + store
+    model (the "prior"): delta_i = w_i * raw_i + (1 - w_i) * prior_i, with
+    w_i = n_i / (n_i + delta_lambda) -- ridge regression of the one-way group
+    mean toward that prior. delta_lambda = sigma2 / tau2 is estimated via
+    empirical Bayes (method of moments) unless overridden. n_i = 0 (never
+    observed) gives w_i = 0, i.e. falls back to the prior exactly, same as
+    before this was unified into one formula.
+    """
+    if delta_lambda is not None and delta_lambda < 0:
+        raise ValueError(f"delta_ridge_lambda must be >= 0, got {delta_lambda}")
     obs = delta.set_index(["store_id", "sku_id"]).delta
-    a = obs.groupby(level="sku_id").mean()
+    n = delta.set_index(["store_id", "sku_id"]).n_weeks.astype(float)
+
+    def wmean(x: pd.Series, level: str) -> pd.Series:
+        return (x * n).groupby(level=level).sum() / n.groupby(level=level).sum()
+
+    a = wmean(obs, "sku_id")
     b = pd.Series(0.0, index=stores)
     for _ in range(n_iter):
-        b = (obs - a.reindex(obs.index.get_level_values("sku_id")).to_numpy()) \
-            .groupby(level="store_id").mean().reindex(stores).fillna(0)
-        a = (obs - b.reindex(obs.index.get_level_values("store_id")).to_numpy()) \
-            .groupby(level="sku_id").mean()
+        b = wmean(obs - a.reindex(obs.index.get_level_values("sku_id")).to_numpy(), "store_id") \
+            .reindex(stores).fillna(0)
+        a = wmean(obs - b.reindex(obs.index.get_level_values("store_id")).to_numpy(), "sku_id")
+
+    prior = pd.Series(a.reindex(obs.index.get_level_values("sku_id")).to_numpy()
+                      + b.reindex(obs.index.get_level_values("store_id")).to_numpy(), index=obs.index)
+
+    sigma2 = delta.attrs.get("sigma2", 0.0)
+    e = obs - prior
+    tau2 = max(0.0, float((e ** 2).mean() - (sigma2 / n).mean()))
+    if delta_lambda is not None:
+        lam_used = delta_lambda
+    elif tau2 > 0:
+        lam_used = sigma2 / tau2
+    else:
+        lam_used = float("inf")  # no signal detectable above noise: shrink fully to the prior
+
+    weight = pd.Series(0.0, index=obs.index) if not np.isfinite(lam_used) else n / (n + lam_used)
+    shrunk = weight * obs + (1 - weight) * prior
+
+    cell = delta[["store_id", "sku_id", "n_weeks"]].copy()
+    cell["delta"] = shrunk.to_numpy()
+    cell["shrinkage_weight"] = weight.to_numpy()
+
     grid = pd.MultiIndex.from_product([stores, skus], names=["store_id", "sku_id"]).to_frame(index=False)
-    grid = grid.merge(delta[["store_id", "sku_id", "delta"]], how="left")
+    grid = grid.merge(cell, how="left")
     grid["imputed"] = grid.delta.isna()
     fill = grid.sku_id.map(a).fillna(a.mean()) + grid.store_id.map(b)
     grid["delta"] = grid.delta.fillna(fill)
-    return grid
+    grid["n_weeks"] = grid.n_weeks.fillna(0)
+    grid["shrinkage_weight"] = grid.shrinkage_weight.fillna(0.0)
+
+    diagnostics = {"lambda": lam_used, "sigma2": sigma2, "tau2": tau2,
+                   "mean_shrinkage_weight": float(weight.mean()) if len(weight) else 0.0,
+                   "frac_imputed": float(grid.imputed.mean())}
+    return grid, diagnostics
 
 
 def build_model(d: pd.DataFrame, th: dict, product: pd.DataFrame, stores: list[str],
-                nest_of: pd.Series, meta: dict | None = None) -> NestedLogitModel:
+                nest_of: pd.Series, meta: dict | None = None,
+                delta_lambda: float | None = None) -> NestedLogitModel:
     skus = product.sku_id.tolist()
-    grid = impute_full_grid(deltas(d, th), stores, skus)
+    grid, shrink_diag = impute_full_grid(deltas(d, th), stores, skus, delta_lambda=delta_lambda)
+    meta = {**(meta or {}), "delta_shrinkage": shrink_diag}
     return NestedLogitModel(beta_price=th["beta_price"], gamma_space=th["gamma_space"],
                             beta_promo=th["beta_promo"], lam=1 - th["sigma"], skus=skus,
-                            nests=[str(nest_of[s]) for s in skus], delta=grid, meta=meta or {})
+                            nests=[str(nest_of[s]) for s in skus], delta=grid, meta=meta)
 
 
 def bootstrap(d: pd.DataFrame, B: int, seed: int, ident: dict | None = None,
@@ -169,25 +223,29 @@ def run(panel: pd.DataFrame, product: pd.DataFrame, store: pd.DataFrame, cfg: Co
     stores = store.store_id.tolist()
     nest_of = (nest_map.set_index("sku_id").nest if nest_map is not None
                else product.set_index("sku_id").segment.astype(str))
+    delta_lambda = cfg.section("demand").get("delta_ridge_lambda")
     model = build_model(d, th, product, stores, nest_of,
                         meta={"estimator": "berry_iv", "instruments": ident["instruments"],
                               "gamma_identified": ident["gamma_space"],
-                              "fit_until_week": int(panel.week.max())})
+                              "fit_until_week": int(panel.week.max())},
+                        delta_lambda=delta_lambda)
     se = fit.tidy()["Std. Error"].rename({"ln_s_within": "sigma", "ln_price": "beta_price",
                                           "ln_facings": "gamma_space", "promo_flag": "beta_promo"})
     B = cfg.section("demand")["n_bootstrap"] if n_bootstrap is None else n_bootstrap
     draws = bootstrap(d, B, cfg.section("demand")["seed"], ident, g0) if B > 0 else pd.DataFrame()
     mnl_th = fit_mnl(d, ident, g0)
-    mnl = build_model(d, mnl_th, product, stores, nest_of, meta={"estimator": "mnl_benchmark"})
+    mnl = build_model(d, mnl_th, product, stores, nest_of, meta={"estimator": "mnl_benchmark"},
+                      delta_lambda=delta_lambda)
     return {"theta": th, "se_crv1": se.to_dict(), "draws": draws, "model": model,
             "mnl_model": mnl, "first_stage": first_stage(d, ident), "data": d,
             "identification": ident}
 
 
 def model_from_draw(base: NestedLogitModel, d: pd.DataFrame, draw: dict, product, stores,
-                    nest_of) -> NestedLogitModel:
+                    nest_of, delta_lambda: float | None = None) -> NestedLogitModel:
     th = {k: draw[k] for k in ["beta_price", "gamma_space", "beta_promo", "sigma"]}
-    return build_model(d, th, product, stores, nest_of, meta={"draw": int(draw["draw"])})
+    return build_model(d, th, product, stores, nest_of, meta={"draw": int(draw["draw"])},
+                       delta_lambda=delta_lambda)
 
 
 # --------------------------------------------------------------------------

@@ -158,6 +158,10 @@ def run_m05(cfg: Config, w: int | None = None, use_truth: bool = True, register:
                             "delta_imputed_share": float(r["model"].delta.imputed.mean()),
                             # consistency with 04 spec 5 (within-nest elasticity = beta / lambda)
                             "implied_within_nest_price_elasticity": th["beta_price"] / (1 - th["sigma"])})
+        shrink = r["model"].meta["delta_shrinkage"]
+        mlflow.log_metrics({"delta_shrinkage_lambda": shrink["lambda"], "delta_sigma2": shrink["sigma2"],
+                            "delta_tau2": shrink["tau2"],
+                            "delta_mean_shrinkage_weight": shrink["mean_shrinkage_weight"]})
         res = {"theta": th, "first_stage": r["first_stage"]}
         if use_truth:
             from .validation import load_truth
@@ -185,7 +189,9 @@ def _models_and_ctx(cfg, w, raw, panel, out, with_draws=False):
         nest_map = pd.read_parquet(out / "nest_map.parquet") if (out / "nest_map.parquet").exists() else None
         d = m05.prepare(panel, nest_map)
         nest_of = pd.Series(model.nests, index=model.skus)
-        draws = [m05.model_from_draw(model, d, row, raw.product, raw.store.store_id.tolist(), nest_of)
+        delta_lambda = cfg.section("demand").get("delta_ridge_lambda")
+        draws = [m05.model_from_draw(model, d, row, raw.product, raw.store.store_id.tolist(), nest_of,
+                                     delta_lambda=delta_lambda)
                  for row in dr.to_dict("records")]
     return model, ctx, draws
 

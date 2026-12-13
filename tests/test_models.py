@@ -99,6 +99,58 @@ def test_m05_flags_unidentified_space_effect(raw, cfg):
     assert "ln_n_in_nest" not in r["identification"]["instruments"]
 
 
+# --- delta shrinkage (ridge / empirical-Bayes on store-SKU fixed effects) -----
+def _toy_delta(n_weeks):
+    """One SKU observed in stores with varying n_weeks; a second SKU as a plain
+    additive anchor so the SKU/store prior isn't degenerate."""
+    rows = [{"store_id": f"S{i}", "sku_id": "A", "delta": 1.0, "n_weeks": n}
+            for i, n in enumerate(n_weeks)]
+    rows += [{"store_id": f"S{i}", "sku_id": "B", "delta": 0.0, "n_weeks": 20}
+             for i in range(len(n_weeks))]
+    d = pd.DataFrame(rows)
+    d.attrs["sigma2"] = 1.0
+    return d
+
+
+def test_delta_shrinkage_weight_limits():
+    n_weeks = [1, 2, 50, 500]
+    delta = _toy_delta(n_weeks)
+    stores = [f"S{i}" for i in range(len(n_weeks))]
+    grid, _ = m05.impute_full_grid(delta, stores, ["A", "B"], delta_lambda=5.0)
+    g = grid[grid.sku_id == "A"].set_index("store_id").loc[stores]
+    assert (g.shrinkage_weight.diff().dropna() > 0).all()          # monotone in n_weeks
+    assert np.isclose(g.shrinkage_weight.iloc[0], 1 / (1 + 5.0))    # n=1
+    assert g.shrinkage_weight.iloc[-1] > 0.98                       # n=500
+    unobs = grid[(grid.sku_id == "A") & (~grid.store_id.isin(stores))]
+    assert unobs.empty  # full grid here is exactly `stores`; nothing left unobserved
+    grid2, _ = m05.impute_full_grid(delta, stores + ["S_new"], ["A", "B"], delta_lambda=5.0)
+    new_row = grid2[(grid2.sku_id == "A") & (grid2.store_id == "S_new")].iloc[0]
+    assert new_row.shrinkage_weight == 0.0 and new_row.imputed
+
+
+def test_delta_shrinkage_lambda_zero_matches_legacy_raw_mean():
+    n_weeks = [1, 2, 50, 500]
+    delta = _toy_delta(n_weeks)
+    stores = [f"S{i}" for i in range(len(n_weeks))]
+    grid, _ = m05.impute_full_grid(delta, stores, ["A", "B"], delta_lambda=0.0)
+    g = grid[grid.sku_id == "A"].set_index("store_id").loc[stores]
+    assert np.allclose(g.delta.to_numpy(), 1.0)
+    assert np.allclose(g.shrinkage_weight.to_numpy(), 1.0)
+
+
+def test_delta_shrinkage_rejects_negative_lambda():
+    delta = _toy_delta([1, 2])
+    with pytest.raises(ValueError):
+        m05.impute_full_grid(delta, ["S0", "S1"], ["A", "B"], delta_lambda=-1.0)
+
+
+def test_m05_auto_estimates_positive_shrinkage_lambda(panel, raw, cfg):
+    r = m05.run(panel, raw.product, raw.store, cfg, n_bootstrap=0)
+    shrink = r["model"].meta["delta_shrinkage"]
+    assert shrink["lambda"] >= 0
+    assert 0 <= shrink["mean_shrinkage_weight"] <= 1
+
+
 # --- optimiser ----------------------------------------------------------------
 def _sub_model(tm, skus):
     idx = [tm.sku_idx[s] for s in skus]

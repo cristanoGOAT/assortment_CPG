@@ -52,6 +52,11 @@ demand:                 # module 05
   n_bootstrap: 50
   seed: 7
   register_model_name: assortment-demand-nl
+  # ASSUMPTION/override. null = auto-estimate the ridge penalty for store-SKU
+  # delta shrinkage via empirical Bayes (sigma^2/tau^2, method of moments).
+  # Set a fixed float for sensitivity testing; 0.0 reproduces the pre-shrinkage
+  # raw-mean behavior exactly for observed cells.
+  delta_ridge_lambda: null
 
 incremental:            # module 06
   essential_walk_rate: 0.5   # >= 50% of a SKU's volume leaves the category if delisted
